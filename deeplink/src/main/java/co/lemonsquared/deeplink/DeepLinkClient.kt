@@ -58,7 +58,26 @@ class DeepLinkClient(
     }
 
     suspend fun handleIncomingUri(uri: Uri): DeepLink? = withContext(Dispatchers.IO) {
-        resolve(uri.toString())?.also(::deliver)
+        val scheme = uri.scheme?.lowercase(Locale.ROOT).orEmpty()
+        val link = if (scheme == "http" || scheme == "https") {
+            resolve(uri.toString())
+        } else if (options.customSchemes.any { it.equals(scheme, ignoreCase = true) }) {
+            val params = uri.queryParameterNames.associateWith { key -> uri.getQueryParameters(key) }
+            DeepLink(
+                id = "scheme:$scheme",
+                url = uri.toString(),
+                pathname = uri.path.orEmpty(),
+                params = params,
+                metadata = JSONObject(),
+                campaign = null,
+                matchType = "direct",
+                linkId = null,
+                clickId = null
+            )
+        } else {
+            throw DeepLinkException.InvalidConfiguration
+        }
+        link?.also(::deliver)
     }
 
     suspend fun resolve(url: String): DeepLink? = withContext(Dispatchers.IO) {
