@@ -113,10 +113,22 @@ class DeepLinkClient(
     }
 
     suspend fun retryDeferredMatch(maxAttempts: Int = 3): DeferredMatchOutcome {
-        repeat(maxAttempts.coerceAtLeast(1)) { attempt ->
-            when (val outcome = matchDeferredLink()) {
+        val attempts = maxAttempts.coerceAtLeast(1)
+        repeat(attempts) { attempt ->
+            val outcome = try {
+                matchDeferredLink()
+            } catch (error: java.io.IOException) {
+                if (attempt == attempts - 1) throw error
+                delay(250L * (attempt + 1))
+                return@repeat
+            } catch (error: IllegalStateException) {
+                if (attempt == attempts - 1) throw error
+                delay(250L * (attempt + 1))
+                return@repeat
+            }
+            when (outcome) {
                 is DeferredMatchOutcome.Processing -> {
-                    if (attempt < maxAttempts - 1) delay(outcome.retryAfterMs.coerceAtLeast(250))
+                    if (attempt < attempts - 1) delay(outcome.retryAfterMs.coerceAtLeast(250))
                     else return outcome
                 }
                 is DeferredMatchOutcome.Matched -> { deliver(outcome.link); return outcome }
@@ -145,6 +157,10 @@ class DeepLinkClient(
                         val token = if (code == InstallReferrerClient.InstallReferrerResponse.OK) {
                             Uri.parse("https://referrer.invalid/?${client.installReferrer.installReferrer}")
                                 .getQueryParameter("click_id")
+                        } else if (code == InstallReferrerClient.InstallReferrerResponse.SERVICE_UNAVAILABLE) {
+                            throw IllegalStateException("Google Play Install Referrer is temporarily unavailable")
+                        } else if (code == InstallReferrerClient.InstallReferrerResponse.DEVELOPER_ERROR) {
+                            throw IllegalStateException("Google Play Install Referrer client configuration error")
                         } else null
                         if (continuation.isActive) continuation.resume(token)
                     } catch (error: Exception) {
@@ -152,7 +168,9 @@ class DeepLinkClient(
                     } finally { client.endConnection() }
                 }
                 override fun onInstallReferrerServiceDisconnected() {
-                    if (continuation.isActive) continuation.resume(null)
+                    if (continuation.isActive) continuation.resumeWithException(
+                        IllegalStateException("Google Play Install Referrer service disconnected")
+                    )
                     client.endConnection()
                 }
             })
