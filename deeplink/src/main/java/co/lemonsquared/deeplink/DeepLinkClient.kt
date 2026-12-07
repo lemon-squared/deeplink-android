@@ -1,0 +1,173 @@
+package co.lemonsquared.deeplink
+
+import android.content.Context
+import android.net.Uri
+import com.android.installreferrer.api.InstallReferrerClient
+import com.android.installreferrer.api.InstallReferrerStateListener
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.time.Instant
+import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+class DeepLinkClient(
+    context: Context,
+    private val options: DeepLinkOptions,
+    private val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .callTimeout(options.requestTimeoutSeconds, TimeUnit.SECONDS).build()
+) {
+    private val appContext = context.applicationContext
+    private val installationId: String
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile var onLink: ((DeepLink) -> Unit)? = null
+
+    init {
+        val base = Uri.parse(options.apiBaseUrl)
+        require((base.scheme == "https" || base.scheme == "http") && !options.publishableKey.isBlank()) {
+            "Invalid Lemon DeepLink configuration"
+        }
+        val prefs = appContext.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+        val existing = prefs.getString(INSTALLATION_ID, null)
+        installationId = existing?.takeIf { runCatching { UUID.fromString(it) }.isSuccess }
+            ?: UUID.randomUUID().toString().also { prefs.edit().putString(INSTALLATION_ID, it).apply() }
+    }
+
+    /** Fire-and-forget startup; network and matching never block Application startup. */
+    fun start() {
+        scope.launch {
+            runCatching {
+                registerInstallation()
+                retryDeferredMatch()
+            }
+        }
+    }
+
+    suspend fun handleIncomingUri(uri: Uri): DeepLink? = withContext(Dispatchers.IO) {
+        resolve(uri.toString())?.also(::deliver)
+    }
+
+    suspend fun resolve(url: String): DeepLink? = withContext(Dispatchers.IO) {
+        requireHttpUrl(url)
+        DeepLink.fromJson(post("/resolve", JSONObject().put("url", url)))
+    }
+
+    suspend fun registerInstallation() = withContext(Dispatchers.IO) {
+        val payload = JSONObject()
+            .put("installationId", installationId)
+            .put("platform", "android")
+            .put("sdkVersion", options.sdkVersion)
+            .put("firstLaunch", true)
+            .put("locale", Locale.getDefault().toLanguageTag())
+            .put("timezone", java.util.TimeZone.getDefault().id)
+        options.appVersion?.let { payload.put("appVersion", it) }
+        post("/installations", payload)
+    }
+
+    suspend fun matchDeferredLink(): DeferredMatchOutcome = withContext(Dispatchers.IO) {
+        val token = readInstallReferrerToken()
+        val payload = JSONObject().put("installationId", installationId).put("platform", "android")
+        token?.let { payload.put("referrerToken", it) }
+        val data = post("/deferred-match", payload)
+        when (data.optString("status")) {
+            "matched" -> DeferredMatchOutcome.Matched(DeepLink.fromJson(data.getJSONObject("link")))
+            "not_first_launch" -> DeferredMatchOutcome.NotFirstLaunch
+            "processing" -> DeferredMatchOutcome.Processing(data.optLong("retryAfterMs", 1000))
+            else -> DeferredMatchOutcome.NoMatch(data.optString("reason", "no_candidate"))
+        }
+    }
+
+    suspend fun retryDeferredMatch(maxAttempts: Int = 3): DeferredMatchOutcome {
+        repeat(maxAttempts.coerceAtLeast(1)) { attempt ->
+            when (val outcome = matchDeferredLink()) {
+                is DeferredMatchOutcome.Processing -> {
+                    if (attempt < maxAttempts - 1) delay(outcome.retryAfterMs.coerceAtLeast(250))
+                    else return outcome
+                }
+                is DeferredMatchOutcome.Matched -> { deliver(outcome.link); return outcome }
+                else -> return outcome
+            }
+        }
+        return DeferredMatchOutcome.NoMatch("no_candidate")
+    }
+
+    suspend fun track(name: String, properties: JSONObject = JSONObject()) = withContext(Dispatchers.IO) {
+        require(name.isNotBlank() && name.length <= 100)
+        require(properties.length() <= 50 && properties.toString().toByteArray().size <= 8192)
+        val payload = JSONObject().put("eventId", UUID.randomUUID().toString())
+            .put("name", name).put("occurredAt", Instant.now().toString())
+            .put("platform", "android").put("sdkVersion", options.sdkVersion)
+            .put("installationId", installationId).put("properties", properties)
+        post("/events", payload)
+    }
+
+    private suspend fun readInstallReferrerToken(): String? = suspendCancellableCoroutine { continuation ->
+        val client = InstallReferrerClient.newBuilder(appContext).build()
+        try {
+            client.startConnection(object : InstallReferrerStateListener {
+                override fun onInstallReferrerSetupFinished(code: Int) {
+                    try {
+                        val token = if (code == InstallReferrerClient.InstallReferrerResponse.OK) {
+                            Uri.parse("https://referrer.invalid/?${client.installReferrer.installReferrer}")
+                                .getQueryParameter("click_id")
+                        } else null
+                        if (continuation.isActive) continuation.resume(token)
+                    } catch (error: Exception) {
+                        if (continuation.isActive) continuation.resumeWithException(error)
+                    } finally { client.endConnection() }
+                }
+                override fun onInstallReferrerServiceDisconnected() {
+                    if (continuation.isActive) continuation.resume(null)
+                    client.endConnection()
+                }
+            })
+        } catch (error: Exception) {
+            client.endConnection()
+            if (continuation.isActive) continuation.resumeWithException(error)
+        }
+        continuation.invokeOnCancellation { runCatching { client.endConnection() } }
+    }
+
+    private fun post(path: String, payload: JSONObject): JSONObject {
+        val url = "${options.apiBaseUrl.trimEnd('/')}/v1/sdk/${path.trimStart('/')}"
+        val request = Request.Builder().url(url).header("x-deeplink-key", options.publishableKey)
+            .header("Content-Type", "application/json")
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE)).build()
+        httpClient.newCall(request).execute().use { response ->
+            val json = runCatching { JSONObject(response.body?.string().orEmpty()) }
+                .getOrElse { throw DeepLinkException.InvalidResponse }
+            if (!response.isSuccessful) {
+                val message = json.optJSONObject("error")?.optString("message").orEmpty()
+                throw DeepLinkException.Http(response.code, message.ifBlank { "Request failed" })
+            }
+            return json.optJSONObject("data") ?: throw DeepLinkException.InvalidResponse
+        }
+    }
+
+    private fun requireHttpUrl(value: String) {
+        val uri = Uri.parse(value)
+        if ((uri.scheme != "http" && uri.scheme != "https") || uri.host.isNullOrBlank()) {
+            throw DeepLinkException.InvalidConfiguration
+        }
+    }
+
+    private fun deliver(link: DeepLink) { onLink?.invoke(link) }
+
+    companion object {
+        private const val PREFERENCES = "lemon_deeplink"
+        private const val INSTALLATION_ID = "installation_id"
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+    }
+}
