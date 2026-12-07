@@ -108,7 +108,7 @@ class DeepLinkClient(
             .put("timezone", TimeZone.getDefault().id)
             .put("osVersion", Build.VERSION.RELEASE)
             .put("userAgent", "android")
-            .put("deviceModel", Build.MODEL)
+            .put("deviceModel", "Android")
             .put("screen", JSONObject()
                 .put("width", metrics.widthPixels)
                 .put("height", metrics.heightPixels)
