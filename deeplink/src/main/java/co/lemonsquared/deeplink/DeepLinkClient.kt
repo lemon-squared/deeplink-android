@@ -2,6 +2,8 @@ package co.lemonsquared.deeplink
 
 import android.content.Context
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import com.android.installreferrer.api.InstallReferrerClient
 import com.android.installreferrer.api.InstallReferrerStateListener
 import kotlinx.coroutines.CoroutineScope
@@ -184,7 +186,9 @@ class DeepLinkClient(
         }
     }
 
-    private fun deliver(link: DeepLink) { onLink?.invoke(link) }
+    private fun deliver(link: DeepLink) {
+        Handler(Looper.getMainLooper()).post { onLink?.invoke(link) }
+    }
 
     companion object {
         private const val PREFERENCES = "lemon_deeplink"
