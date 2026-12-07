@@ -38,6 +38,8 @@ class DeepLinkClient(
     private val installationId: String
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile var onLink: ((DeepLink) -> Unit)? = null
+    private var hasReadInstallReferrer = false
+    private var cachedInstallReferrer: InstallReferrerData? = null
 
     init {
         val base = Uri.parse(options.apiBaseUrl)
@@ -163,41 +165,47 @@ class DeepLinkClient(
         post("/events", payload)
     }
 
-    private suspend fun readInstallReferrer(): InstallReferrerData? = suspendCancellableCoroutine { continuation ->
-        val client = InstallReferrerClient.newBuilder(appContext).build()
-        try {
-            client.startConnection(object : InstallReferrerStateListener {
-                override fun onInstallReferrerSetupFinished(code: Int) {
-                    try {
-                        val referrer = if (code == InstallReferrerClient.InstallReferrerResponse.OK) {
-                            val details = client.installReferrer
-                            InstallReferrerData(
-                                token = Uri.parse("https://referrer.invalid/?${details.installReferrer}").getQueryParameter("click_id"),
-                                clickTimeMs = details.referrerClickTimestampSeconds * 1000L,
-                                installBeginTimeMs = details.installBeginTimestampSeconds * 1000L
-                            )
-                        } else if (code == InstallReferrerClient.InstallReferrerResponse.SERVICE_UNAVAILABLE) {
-                            throw IllegalStateException("Google Play Install Referrer is temporarily unavailable")
-                        } else if (code == InstallReferrerClient.InstallReferrerResponse.DEVELOPER_ERROR) {
-                            throw IllegalStateException("Google Play Install Referrer client configuration error")
-                        } else null
-                        if (continuation.isActive) continuation.resume(referrer)
-                    } catch (error: Exception) {
-                        if (continuation.isActive) continuation.resumeWithException(error)
-                    } finally { client.endConnection() }
-                }
-                override fun onInstallReferrerServiceDisconnected() {
-                    if (continuation.isActive) continuation.resumeWithException(
-                        IllegalStateException("Google Play Install Referrer service disconnected")
-                    )
-                    client.endConnection()
-                }
-            })
-        } catch (error: Exception) {
-            client.endConnection()
-            if (continuation.isActive) continuation.resumeWithException(error)
+    private suspend fun readInstallReferrer(): InstallReferrerData? {
+        if (hasReadInstallReferrer) return cachedInstallReferrer
+        val result = suspendCancellableCoroutine<InstallReferrerData?> { continuation ->
+            val client = InstallReferrerClient.newBuilder(appContext).build()
+            try {
+                client.startConnection(object : InstallReferrerStateListener {
+                    override fun onInstallReferrerSetupFinished(code: Int) {
+                        try {
+                            val referrer = if (code == InstallReferrerClient.InstallReferrerResponse.OK) {
+                                val details = client.installReferrer
+                                InstallReferrerData(
+                                    token = Uri.parse("https://referrer.invalid/?${details.installReferrer}").getQueryParameter("click_id"),
+                                    clickTimeMs = details.referrerClickTimestampSeconds * 1000L,
+                                    installBeginTimeMs = details.installBeginTimestampSeconds * 1000L
+                                )
+                            } else if (code == InstallReferrerClient.InstallReferrerResponse.SERVICE_UNAVAILABLE) {
+                                throw IllegalStateException("Google Play Install Referrer is temporarily unavailable")
+                            } else if (code == InstallReferrerClient.InstallReferrerResponse.DEVELOPER_ERROR) {
+                                throw IllegalStateException("Google Play Install Referrer client configuration error")
+                            } else null
+                            if (continuation.isActive) continuation.resume(referrer)
+                        } catch (error: Exception) {
+                            if (continuation.isActive) continuation.resumeWithException(error)
+                        } finally { client.endConnection() }
+                    }
+                    override fun onInstallReferrerServiceDisconnected() {
+                        if (continuation.isActive) continuation.resumeWithException(
+                            IllegalStateException("Google Play Install Referrer service disconnected")
+                        )
+                        client.endConnection()
+                    }
+                })
+            } catch (error: Exception) {
+                client.endConnection()
+                if (continuation.isActive) continuation.resumeWithException(error)
+            }
+            continuation.invokeOnCancellation { runCatching { client.endConnection() } }
         }
-        continuation.invokeOnCancellation { runCatching { client.endConnection() } }
+        cachedInstallReferrer = result
+        hasReadInstallReferrer = true
+        return result
     }
 
     private data class InstallReferrerData(val token: String?, val clickTimeMs: Long, val installBeginTimeMs: Long)
