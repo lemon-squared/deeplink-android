@@ -10,7 +10,8 @@ val deepLink = DeepLinkClient(
     options = DeepLinkOptions(
         apiBaseUrl = "https://api.example.com",
         publishableKey = BuildConfig.LEMON_DEEPLINK_KEY,
-        appVersion = BuildConfig.VERSION_NAME
+        appVersion = BuildConfig.VERSION_NAME,
+        customSchemes = setOf("myapp")
     )
 )
 deepLink.onLink = { link ->
@@ -19,7 +20,9 @@ deepLink.onLink = { link ->
 deepLink.start() // Non-blocking startup.
 ```
 
-Handle App Links from an Activity:
+Register the same scheme in your Android manifest intent filter. `handleIncomingUri` resolves HTTP(S) App Links through Lemon DeepLink and parses only schemes explicitly listed in `customSchemes`.
+
+Handle App Links and custom schemes from an Activity:
 
 ```kotlin
 lifecycleScope.launch {
