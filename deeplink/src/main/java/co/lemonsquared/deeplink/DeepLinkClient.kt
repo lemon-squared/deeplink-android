@@ -101,7 +101,7 @@ class DeepLinkClient(
     }
 
     suspend fun matchDeferredLink(): DeferredMatchOutcome = withContext(Dispatchers.IO) {
-        val token = readInstallReferrerToken()
+        val referrer = readInstallReferrer()
         val metrics = appContext.resources.displayMetrics
         val context = JSONObject()
             .put("locale", Locale.getDefault().toLanguageTag())
@@ -115,7 +115,9 @@ class DeepLinkClient(
                 .put("scale", metrics.density.toDouble()))
         val payload = JSONObject().put("installationId", installationId).put("platform", "android")
             .put("context", context)
-        token?.let { payload.put("referrerToken", it) }
+        referrer?.token?.let { payload.put("referrerToken", it) }
+        referrer?.clickTimeMs?.takeIf { it > 0 }?.let { payload.put("referrerClickTimeMs", it) }
+        referrer?.installBeginTimeMs?.takeIf { it > 0 }?.let { payload.put("installBeginTimeMs", it) }
         val data = post("/deferred-match", payload)
         when (data.optString("status")) {
             "matched" -> DeferredMatchOutcome.Matched(DeepLink.fromJson(data.getJSONObject("link")))
@@ -161,21 +163,25 @@ class DeepLinkClient(
         post("/events", payload)
     }
 
-    private suspend fun readInstallReferrerToken(): String? = suspendCancellableCoroutine { continuation ->
+    private suspend fun readInstallReferrer(): InstallReferrerData? = suspendCancellableCoroutine { continuation ->
         val client = InstallReferrerClient.newBuilder(appContext).build()
         try {
             client.startConnection(object : InstallReferrerStateListener {
                 override fun onInstallReferrerSetupFinished(code: Int) {
                     try {
-                        val token = if (code == InstallReferrerClient.InstallReferrerResponse.OK) {
-                            Uri.parse("https://referrer.invalid/?${client.installReferrer.installReferrer}")
-                                .getQueryParameter("click_id")
+                        val referrer = if (code == InstallReferrerClient.InstallReferrerResponse.OK) {
+                            val details = client.installReferrer
+                            InstallReferrerData(
+                                token = Uri.parse("https://referrer.invalid/?${details.installReferrer}").getQueryParameter("click_id"),
+                                clickTimeMs = details.referrerClickTimestampSeconds * 1000L,
+                                installBeginTimeMs = details.installBeginTimestampSeconds * 1000L
+                            )
                         } else if (code == InstallReferrerClient.InstallReferrerResponse.SERVICE_UNAVAILABLE) {
                             throw IllegalStateException("Google Play Install Referrer is temporarily unavailable")
                         } else if (code == InstallReferrerClient.InstallReferrerResponse.DEVELOPER_ERROR) {
                             throw IllegalStateException("Google Play Install Referrer client configuration error")
                         } else null
-                        if (continuation.isActive) continuation.resume(token)
+                        if (continuation.isActive) continuation.resume(referrer)
                     } catch (error: Exception) {
                         if (continuation.isActive) continuation.resumeWithException(error)
                     } finally { client.endConnection() }
@@ -193,6 +199,8 @@ class DeepLinkClient(
         }
         continuation.invokeOnCancellation { runCatching { client.endConnection() } }
     }
+
+    private data class InstallReferrerData(val token: String?, val clickTimeMs: Long, val installBeginTimeMs: Long)
 
     private fun post(path: String, payload: JSONObject): JSONObject {
         val url = "${options.apiBaseUrl.trimEnd('/')}/v1/sdk/${path.trimStart('/')}"
