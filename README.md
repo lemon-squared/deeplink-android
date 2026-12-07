@@ -32,6 +32,6 @@ lifecycleScope.launch {
 
 Track events with `deepLink.track("checkout_completed", JSONObject())`.
 
-The SDK reads Google Play Install Referrer and extracts the opaque `click_id` inserted by Lemon DeepLink's redirect service. It stores a random installation UUID in app-private SharedPreferences. It does not access advertising IDs, location, contacts or hardware identifiers.
+The SDK reads Google Play Install Referrer and extracts the opaque `click_id` inserted by Lemon DeepLink's redirect service. It also sends Google's referrer-click and install-begin timestamps so the API can validate ordering and click-time consistency before deterministic attribution. If the referrer is unavailable or invalid, the SDK sends locale, timezone, OS version, device family and screen metrics for weighted probabilistic fallback. It stores a random installation UUID in app-private SharedPreferences. It does not access advertising IDs, location, contacts or hardware identifiers.
 
 Networking, registration, deferred matching and event ingestion live in this native SDK. The host application owns navigation. React Native and Flutter adapters should bridge this SDK rather than duplicate it.
