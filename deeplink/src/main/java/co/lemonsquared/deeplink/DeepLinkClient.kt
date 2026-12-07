@@ -109,10 +109,8 @@ class DeepLinkClient(
             .put("locale", Locale.getDefault().toLanguageTag())
             .put("timezone", TimeZone.getDefault().id)
             .put("osVersion", Build.VERSION.RELEASE)
-            // The browser user-agent is a click-side signal; don't send a fake
-            // "android" value from the native app as though it were comparable.
-            .put("deviceModel", listOf(Build.MANUFACTURER, Build.MODEL)
-                .filter { it.isNotBlank() }.joinToString(" ").take(128))
+            .put("userAgent", "android")
+            .put("deviceModel", Build.MODEL.take(128))
             .put("screen", JSONObject()
                 .put("width", metrics.widthPixels)
                 .put("height", metrics.heightPixels)
