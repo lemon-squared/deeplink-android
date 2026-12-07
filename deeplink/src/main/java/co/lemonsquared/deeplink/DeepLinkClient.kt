@@ -177,8 +177,8 @@ class DeepLinkClient(
                                 val details = client.installReferrer
                                 InstallReferrerData(
                                     token = Uri.parse("https://referrer.invalid/?${details.installReferrer}").getQueryParameter("click_id"),
-                                    clickTimeMs = details.referrerClickTimestampSeconds * 1000L,
-                                    installBeginTimeMs = details.installBeginTimestampSeconds * 1000L
+                                    clickTimeMs = (details.referrerClickTimestampServerSeconds.takeIf { it > 0 } ?: details.referrerClickTimestampSeconds) * 1000L,
+                                    installBeginTimeMs = (details.installBeginTimestampServerSeconds.takeIf { it > 0 } ?: details.installBeginTimestampSeconds) * 1000L
                                 )
                             } else if (code == InstallReferrerClient.InstallReferrerResponse.SERVICE_UNAVAILABLE) {
                                 throw IllegalStateException("Google Play Install Referrer is temporarily unavailable")
