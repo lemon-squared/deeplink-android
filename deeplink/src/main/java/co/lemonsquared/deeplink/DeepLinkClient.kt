@@ -16,7 +16,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
-import java.time.Instant
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.TimeZone
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -107,7 +109,7 @@ class DeepLinkClient(
         require(name.isNotBlank() && name.length <= 100)
         require(properties.length() <= 50 && properties.toString().toByteArray().size <= 8192)
         val payload = JSONObject().put("eventId", UUID.randomUUID().toString())
-            .put("name", name).put("occurredAt", Instant.now().toString())
+            .put("name", name).put("occurredAt", SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date()))
             .put("platform", "android").put("sdkVersion", options.sdkVersion)
             .put("installationId", installationId).put("properties", properties)
         post("/events", payload)
