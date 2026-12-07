@@ -1,6 +1,7 @@
 package co.lemonsquared.deeplink
 
 import android.content.Context
+import android.os.Build
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -101,7 +102,18 @@ class DeepLinkClient(
 
     suspend fun matchDeferredLink(): DeferredMatchOutcome = withContext(Dispatchers.IO) {
         val token = readInstallReferrerToken()
+        val metrics = appContext.resources.displayMetrics
+        val context = JSONObject()
+            .put("locale", Locale.getDefault().toLanguageTag())
+            .put("timezone", TimeZone.getDefault().id)
+            .put("osVersion", Build.VERSION.RELEASE)
+            .put("deviceModel", listOf(Build.MANUFACTURER, Build.MODEL).filter { it.isNotBlank() }.joinToString(" "))
+            .put("screen", JSONObject()
+                .put("width", metrics.widthPixels)
+                .put("height", metrics.heightPixels)
+                .put("scale", metrics.density.toDouble()))
         val payload = JSONObject().put("installationId", installationId).put("platform", "android")
+            .put("context", context)
         token?.let { payload.put("referrerToken", it) }
         val data = post("/deferred-match", payload)
         when (data.optString("status")) {
