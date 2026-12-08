@@ -1,6 +1,5 @@
 package co.lemonsquared.deeplink
 
-import androidx.test.core.app.ApplicationProvider
 import android.content.Context
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
@@ -13,6 +12,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 
 @RunWith(RobolectricTestRunner::class)
 class DeepLinkClientInstallReferrerTest {
@@ -45,7 +45,7 @@ class DeepLinkClientInstallReferrerTest {
                 installBeginTimeMs = 1_800_000_010_000
             )
         }
-        val context = ApplicationProvider.getApplicationContext<Context>()
+        val context: Context = RuntimeEnvironment.getApplication()
         val client = DeepLinkClient(
             context = context,
             options = DeepLinkOptions(
