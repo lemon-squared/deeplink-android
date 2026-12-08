@@ -64,9 +64,9 @@ class DeepLinkClient(
 
     suspend fun handleIncomingUri(uri: Uri): DeepLink? = withContext(Dispatchers.IO) {
         val scheme = uri.scheme?.lowercase(Locale.ROOT).orEmpty()
-        require(scheme == "http" || scheme == "https" ||
-            options.customSchemes.any { it.equals(scheme, ignoreCase = true) }) {
-            "Unsupported deep link scheme"
+        if (scheme != "http" && scheme != "https" &&
+            options.customSchemes.none { it.equals(scheme, ignoreCase = true) }) {
+            throw DeepLinkException.InvalidConfiguration
         }
         val now = System.currentTimeMillis()
         if (lastIncomingUri == uri.toString() && now - lastIncomingAtMs < 1_500L) return@withContext null
