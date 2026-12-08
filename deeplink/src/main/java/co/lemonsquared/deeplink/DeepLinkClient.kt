@@ -5,14 +5,11 @@ import android.os.Build
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import com.android.installreferrer.api.InstallReferrerClient
-import com.android.installreferrer.api.InstallReferrerStateListener
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -25,16 +22,16 @@ import java.util.TimeZone
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
 
 class DeepLinkClient(
     context: Context,
     private val options: DeepLinkOptions,
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
-        .callTimeout(options.requestTimeoutSeconds, TimeUnit.SECONDS).build()
+        .callTimeout(options.requestTimeoutSeconds, TimeUnit.SECONDS).build(),
+    installReferrerProvider: InstallReferrerProvider? = null
 ) {
     private val appContext = context.applicationContext
+    private val referrerProvider: InstallReferrerProvider = installReferrerProvider ?: PlayInstallReferrerProvider(appContext)
     private val installationId: String
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile var onLink: ((DeepLink) -> Unit)? = null
@@ -167,48 +164,11 @@ class DeepLinkClient(
 
     private suspend fun readInstallReferrer(): InstallReferrerData? {
         if (hasReadInstallReferrer) return cachedInstallReferrer
-        val result = suspendCancellableCoroutine<InstallReferrerData?> { continuation ->
-            val client = InstallReferrerClient.newBuilder(appContext).build()
-            try {
-                client.startConnection(object : InstallReferrerStateListener {
-                    override fun onInstallReferrerSetupFinished(code: Int) {
-                        try {
-                            val referrer = if (code == InstallReferrerClient.InstallReferrerResponse.OK) {
-                                val details = client.installReferrer
-                                InstallReferrerData(
-                                    token = Uri.parse("https://referrer.invalid/?${details.installReferrer}").getQueryParameter("click_id"),
-                                    clickTimeMs = (details.referrerClickTimestampServerSeconds.takeIf { it > 0 } ?: details.referrerClickTimestampSeconds) * 1000L,
-                                    installBeginTimeMs = (details.installBeginTimestampServerSeconds.takeIf { it > 0 } ?: details.installBeginTimestampSeconds) * 1000L
-                                )
-                            } else if (code == InstallReferrerClient.InstallReferrerResponse.SERVICE_UNAVAILABLE) {
-                                throw IllegalStateException("Google Play Install Referrer is temporarily unavailable")
-                            } else if (code == InstallReferrerClient.InstallReferrerResponse.DEVELOPER_ERROR) {
-                                throw IllegalStateException("Google Play Install Referrer client configuration error")
-                            } else null
-                            if (continuation.isActive) continuation.resume(referrer)
-                        } catch (error: Exception) {
-                            if (continuation.isActive) continuation.resumeWithException(error)
-                        } finally { client.endConnection() }
-                    }
-                    override fun onInstallReferrerServiceDisconnected() {
-                        if (continuation.isActive) continuation.resumeWithException(
-                            IllegalStateException("Google Play Install Referrer service disconnected")
-                        )
-                        client.endConnection()
-                    }
-                })
-            } catch (error: Exception) {
-                client.endConnection()
-                if (continuation.isActive) continuation.resumeWithException(error)
-            }
-            continuation.invokeOnCancellation { runCatching { client.endConnection() } }
-        }
+        val result = referrerProvider.read()
         cachedInstallReferrer = result
         hasReadInstallReferrer = true
         return result
     }
-
-    private data class InstallReferrerData(val token: String?, val clickTimeMs: Long, val installBeginTimeMs: Long)
 
     private fun post(path: String, payload: JSONObject): JSONObject {
         val url = "${options.apiBaseUrl.trimEnd('/')}/v1/sdk/${path.trimStart('/')}"
