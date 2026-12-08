@@ -65,6 +65,27 @@ class DeepLinkClientInstallReferrerTest {
     }
 
     @Test
+    fun parsesDeterministicClickIdFromGooglePlayReferrerPayload() {
+        assertEquals(
+            "opaque-click-token",
+            parseClickIdFromInstallReferrer("utm_source=campaign&click_id=opaque-click-token&utm_medium=email")
+        )
+    }
+
+    @Test
+    fun parsesClickIdWhenReferrerStartsWithQuestionMark() {
+        assertEquals(
+            "token/with/encoding",
+            parseClickIdFromInstallReferrer("?click_id=token%2Fwith%2Fencoding")
+        )
+    }
+
+    @Test
+    fun missingClickIdDoesNotProduceToken() {
+        assertEquals(null, parseClickIdFromInstallReferrer("utm_source=campaign"))
+    }
+
+    @Test
     fun injectedInstallReferrerIsSentWithDeferredMatchRequest() = runBlocking {
         server.enqueue(
             MockResponse()
