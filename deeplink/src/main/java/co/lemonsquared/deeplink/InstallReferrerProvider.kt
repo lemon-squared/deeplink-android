@@ -19,6 +19,11 @@ fun interface InstallReferrerProvider {
     suspend fun read(): InstallReferrerData?
 }
 
+internal fun parseClickIdFromInstallReferrer(value: String): String? {
+    val query = value.removePrefix("?")
+    return Uri.parse("https://referrer.invalid/?$query").getQueryParameter("click_id")
+}
+
 internal class PlayInstallReferrerProvider(
     private val context: Context
 ) : InstallReferrerProvider {
@@ -33,8 +38,7 @@ internal class PlayInstallReferrerProvider(
                                 InstallReferrerClient.InstallReferrerResponse.OK -> {
                                     val details = client.installReferrer
                                     InstallReferrerData(
-                                        token = Uri.parse("https://referrer.invalid/?${details.installReferrer}")
-                                            .getQueryParameter("click_id"),
+                                        token = parseClickIdFromInstallReferrer(details.installReferrer),
                                         clickTimeMs = (
                                             details.referrerClickTimestampServerSeconds.takeIf { it > 0 }
                                                 ?: details.referrerClickTimestampSeconds
