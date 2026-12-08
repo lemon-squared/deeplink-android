@@ -1,6 +1,8 @@
 package co.lemonsquared.deeplink
 
 import android.content.Context
+import android.net.Uri
+import android.os.Looper
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -13,6 +15,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 
 @RunWith(RobolectricTestRunner::class)
 class DeepLinkClientInstallReferrerTest {
@@ -27,6 +30,38 @@ class DeepLinkClientInstallReferrerTest {
     @After
     fun tearDown() {
         server.shutdown()
+    }
+
+
+    @Test
+    fun directAppLinkIsNotOverriddenByDeferredMatch() = runBlocking {
+        server.enqueue(
+            MockResponse()
+                .setHeader("Content-Type", "application/json")
+                .setBody(
+                    """{"data":{"status":"matched","link":{"id":"deferred","url":"https://shop.example/deferred","pathname":"/deferred","params":{},"metadata":{},"matchType":"best_effort"}}}"""
+                )
+        )
+        val context: Context = RuntimeEnvironment.getApplication()
+        val client = DeepLinkClient(
+            context = context,
+            options = DeepLinkOptions(
+                apiBaseUrl = server.url("/").toString().trimEnd('/'),
+                publishableKey = "test_key",
+                customSchemes = setOf("myapp")
+            ),
+            installReferrerProvider = InstallReferrerProvider { null }
+        )
+        val deliveredIds = mutableListOf<String>()
+        client.onLink = { deliveredIds += it.id }
+
+        client.handleIncomingUri(Uri.parse("myapp://product/42"))
+        shadowOf(Looper.getMainLooper()).idle()
+        val outcome = client.retryDeferredMatch()
+        assertTrue(outcome is DeferredMatchOutcome.Matched)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(listOf("scheme:myapp"), deliveredIds)
     }
 
     @Test
