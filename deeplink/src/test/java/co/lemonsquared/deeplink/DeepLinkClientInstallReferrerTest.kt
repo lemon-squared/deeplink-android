@@ -75,8 +75,8 @@ class DeepLinkClientInstallReferrerTest {
     @Test
     fun parsesClickIdWhenReferrerStartsWithQuestionMark() {
         assertEquals(
-            "token%2Fwith%2Fencoding",
-            parseClickIdFromInstallReferrer("?click_id=token%252Fwith%252Fencoding")
+            "token/with/encoding",
+            parseClickIdFromInstallReferrer("?click_id=token%2Fwith%2Fencoding")
         )
     }
 
