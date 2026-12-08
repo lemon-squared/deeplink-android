@@ -37,6 +37,9 @@ class DeepLinkClient(
     @Volatile var onLink: ((DeepLink) -> Unit)? = null
     private var hasReadInstallReferrer = false
     private var cachedInstallReferrer: InstallReferrerData? = null
+    @Volatile private var didReceiveDirectLink = false
+    @Volatile private var lastIncomingUri: String? = null
+    @Volatile private var lastIncomingAtMs: Long = 0L
 
     init {
         val base = Uri.parse(options.apiBaseUrl)
@@ -61,6 +64,17 @@ class DeepLinkClient(
 
     suspend fun handleIncomingUri(uri: Uri): DeepLink? = withContext(Dispatchers.IO) {
         val scheme = uri.scheme?.lowercase(Locale.ROOT).orEmpty()
+        require(scheme == "http" || scheme == "https" ||
+            options.customSchemes.any { it.equals(scheme, ignoreCase = true) }) {
+            "Unsupported deep link scheme"
+        }
+        val now = System.currentTimeMillis()
+        if (lastIncomingUri == uri.toString() && now - lastIncomingAtMs < 1_500L) return@withContext null
+        lastIncomingUri = uri.toString()
+        lastIncomingAtMs = now
+        // A direct app/universal link takes precedence over an in-flight deferred match.
+        didReceiveDirectLink = true
+
         val link = if (scheme == "http" || scheme == "https") {
             resolve(uri.toString())
         } else if (options.customSchemes.any { it.equals(scheme, ignoreCase = true) }) {
@@ -145,7 +159,7 @@ class DeepLinkClient(
                     if (attempt < attempts - 1) delay(outcome.retryAfterMs.coerceAtLeast(250))
                     else return outcome
                 }
-                is DeferredMatchOutcome.Matched -> { deliver(outcome.link); return outcome }
+                is DeferredMatchOutcome.Matched -> { if (!didReceiveDirectLink) deliver(outcome.link); return outcome }
                 else -> return outcome
             }
         }
